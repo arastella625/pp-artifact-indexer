@@ -1,37 +1,57 @@
-# Tool: Claude Code (claude-sonnet-5-5), autonomous developer agent
-# Prompt Summary: "Scaffold functional-codebase Express 5 + TypeScript service with health route, DB module, Docker setup"
+# Tool: Claude Code (claude-opus-5-5), autonomous developer agent
+# Stack: Node.js 22 + TypeScript + Express 5 + PostgreSQL 16 (pg), Vitest + Supertest
+# Prompt Summary: "PA3 peer measured run: secrets only from the git-ignored .env, hardened api container; PA2 original: Docker setup"
 # AI Contribution: 100% AI generated / 0% human refactored
-# Human Modifications: Reviewed, no changes; notes in .ai_logs/conceptual_journal.md
-# Verification: Read through it; started the db with docker compose to run the tests
+# Human Modifications: none yet (PA2 version: reviewed, no changes)
+# Human Verification Trail: <pending: reviewer, date, what was checked>
+# Verification: docker compose up --build + /health and authenticated smoke requests (see .ai_logs/agent_task_log.md)
 # Confidence: Medium
+#
+# Every secret is interpolated from the git-ignored .env (copy .env.example). Compose refuses to start
+# if one is missing (":?"), and the app itself refuses to start on a missing/invalid JWKS or key.
 
 services:
   api:
     build: .
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     environment:
       PORT: 3000
-      DATABASE_URL: postgres://pp_user:pp_password@db:5432/pp_indexer
+      DATABASE_URL: postgres://${POSTGRES_USER:?set POSTGRES_USER in .env}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:?set POSTGRES_DB in .env}
       FILE_STORAGE_DIR: /app/uploads
+      JWT_ISSUER: ${JWT_ISSUER:?set JWT_ISSUER in .env}
+      JWT_AUDIENCE: ${JWT_AUDIENCE:?set JWT_AUDIENCE in .env}
+      JWT_ALGORITHMS: ${JWT_ALGORITHMS:?set JWT_ALGORITHMS in .env}
+      JWKS_PATH: /app/keys/jwks.json
+      TOKEN_ENCRYPTION_KEY: ${TOKEN_ENCRYPTION_KEY:?set TOKEN_ENCRYPTION_KEY in .env}
+      RATE_LIMIT_MAX: ${RATE_LIMIT_MAX:-300}
+      RATE_LIMIT_WINDOW_MS: ${RATE_LIMIT_WINDOW_MS:-60000}
     depends_on:
       db:
         condition: service_healthy
     volumes:
       - manuscript_files:/app/uploads
+    # least privilege at the container level too (the image already runs as USER node)
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
 
   db:
     image: postgres:16-alpine
     environment:
-      POSTGRES_USER: pp_user
-      POSTGRES_PASSWORD: pp_password
-      POSTGRES_DB: pp_indexer
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env}
     ports:
-      - "127.0.0.1:5432:5432" # published so tests and npm scripts on the host can connect
+      - "127.0.0.1:5432:5432" # published on loopback only so tests and npm scripts on the host can connect
     volumes:
       - pg_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U pp_user -d pp_indexer"]
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 5s
       timeout: 3s
       retries: 10

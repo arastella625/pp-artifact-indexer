@@ -1,5 +1,20 @@
+# Tool: Claude Code (claude-opus-5-5), autonomous developer agent
+# Stack: Node.js 22 + TypeScript + Express 5 + PostgreSQL 16 (pg), Vitest + Supertest
+# Prompt Summary: "PA3 peer measured run: keep secrets (.env, keys/private.pem) out of git and out of the image"
+# AI Contribution: 100% AI generated / 0% human refactored
+# Human Modifications: none yet
+# Human Verification Trail: <pending: reviewer, date, what was checked>
+# Verification: docker compose up --build (image has only keys/jwks.json, no .env)
+# Confidence: Medium
 node_modules
 dist
 coverage
-.env
+reports
 uploads
+.env
+.env.*
+!.env.example
+keys/private.pem
+keys/*.key
+tests
+scripts
