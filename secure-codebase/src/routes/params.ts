@@ -1,28 +1,20 @@
-// Tool: Claude Code (claude-sonnet-5-5), autonomous developer agent
-// Prompt Summary: "Implement manuscript file upload, download, delete and zip download"
+// Tool: Claude Code (claude-opus-5-5), autonomous developer agent
+// Stack: Node.js 22 + TypeScript + Express 5 + PostgreSQL 16 (pg), Vitest + Supertest
+// Prompt Summary: "PA3 peer measured run: shared path-param helpers now feed the row-level authorization guard; PA2 original: file routes"
 // AI Contribution: 100% AI generated / 0% human refactored
-// Human Modifications: Reviewed line by line, no code changes (kept naive on purpose); notes in .ai_logs/conceptual_journal.md
-// Verification: Read through it and ran tests/artifacts.test.ts, tests/manuscript-files.test.ts, all pass
+// Human Modifications: none yet (PA2 version: reviewed line by line, no code changes)
+// Human Verification Trail: <pending: reviewer, date, what was checked>
+// Verification: tests/artifacts.test.ts, tests/manuscript-files.test.ts, tests/security.test.ts
 // Confidence: Medium
 
-import type pg from "pg";
-import { projectExists } from "../artifacts-repo.js";
-import { AppError } from "../errors.js";
+import type { Request, RequestHandler } from "express";
+import { notFound } from "../authz.js";
+import { invalidRequest } from "../errors.js";
 import { UUID_RE } from "../validation.js";
 
-export const projectNotFound = () => new AppError(404, "project_not_found", "Project not found");
-export const artifactNotFound = () => new AppError(404, "artifact_not_found", "Artifact not found");
-
-// Step 1: shared path-parameter helpers. A value that cannot exist is a 404.
-export async function requireProject(db: pg.Pool, raw: unknown): Promise<string> {
-  if (typeof raw !== "string" || !UUID_RE.test(raw)) throw projectNotFound();
-  const id = raw.toLowerCase();
-  if (!(await projectExists(db, id))) throw projectNotFound();
-  return id;
-}
-
+// Step 1: a value that cannot be a UUID can never exist, so it is the same generic 404.
 export function artifactIdOf(raw: unknown): string {
-  if (typeof raw !== "string" || !UUID_RE.test(raw)) throw artifactNotFound();
+  if (typeof raw !== "string" || !UUID_RE.test(raw)) throw notFound();
   return raw.toLowerCase();
 }
 
@@ -30,3 +22,15 @@ export function artifactIdOf(raw: unknown): string {
 export function projectParam(req: { params: unknown }): unknown {
   return (req.params as Record<string, unknown>).project_id;
 }
+
+// Step 2: DELETE endpoints take no body. Anything sent is rejected instead of being silently ignored
+// (input validation covers every write verb, DELETE included).
+export const noBody: RequestHandler = (req: Request, _res, next) => {
+  const length = Number(req.headers["content-length"] ?? 0);
+  const hasJson = req.body !== undefined && req.body !== null && Object.keys(req.body as object).length > 0;
+  if (length > 0 || req.headers["transfer-encoding"] !== undefined || hasJson) {
+    next(invalidRequest({ problem: "unexpected body on DELETE" }));
+    return;
+  }
+  next();
+};

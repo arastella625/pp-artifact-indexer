@@ -1,8 +1,10 @@
-// Tool: Claude Code (claude-sonnet-5-5), autonomous developer agent
-// Prompt Summary: "Design PostgreSQL schema, migrations, seed script and DB tests for the master spec"
+// Tool: Claude Code (claude-opus-5-5), autonomous developer agent
+// Stack: Node.js 22 + TypeScript + Express 5 + PostgreSQL 16 (pg), Vitest + Supertest
+// Prompt Summary: "PA3 peer measured run: seeded members are linked to their directory sub; PA2 original: seed script"
 // AI Contribution: 100% AI generated / 0% human refactored
-// Human Modifications: Reviewed line by line, no code changes (kept naive on purpose); notes in .ai_logs/conceptual_journal.md
-// Verification: Read through it and ran tests/seed.test.ts, all pass
+// Human Modifications: none yet (PA2 version: reviewed line by line, no code changes)
+// Human Verification Trail: <pending: reviewer, date, what was checked>
+// Verification: tests/seed.test.ts
 // Confidence: Medium
 
 import { readFile } from "node:fs/promises";
@@ -94,9 +96,10 @@ export async function seed(
       for (const userId of userIds) {
         const user = userById.get(userId);
         if (!user) throw new Error(`Seed project "${p.title}" references unknown user ${userId}`);
+        // the mock user id is the token sub, so seeded members can be authorized like any other member
         await client.query(
-          "INSERT INTO project_members (project_id, member_name, email, role) VALUES ($1, $2, $3, $4)",
-          [projectId, user.displayName, user.email, toProjectRole(user)],
+          "INSERT INTO project_members (project_id, member_name, email, role, user_sub) VALUES ($1, $2, $3, $4, $5)",
+          [projectId, user.displayName, user.email, toProjectRole(user), user.id],
         );
       }
 
