@@ -1,8 +1,10 @@
-// Tool: Claude Code (claude-sonnet-5-5), autonomous developer agent
-// Prompt Summary: "Design PostgreSQL schema, migrations, seed script and DB tests for the master spec"
+// Tool: Claude Code (claude-opus-5-5), autonomous developer agent
+// Stack: Node.js 22 + TypeScript + Express 5 + PostgreSQL 16 (pg), Vitest + Supertest
+// Prompt Summary: "PA3 peer measured run: also checks the audit_events table from migration 003; PA2 original: schema, migrations, seed script and DB tests"
 // AI Contribution: 100% AI generated / 0% human refactored
-// Human Modifications: Read every test line by line, no changes; notes in .ai_logs/conceptual_journal.md
-// Verification: Read through the tests and ran them, all pass
+// Human Modifications: none yet (PA2 version: read every test line by line, no changes)
+// Human Verification Trail: <pending: reviewer, date, what was checked>
+// Verification: this file (npm test)
 // Confidence: Medium
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -42,7 +44,7 @@ describe("migrations", () => {
     const names = tables.rows.map((r) => r.table_name);
     for (const t of [
       "academic_units", "projects", "project_members", "project_academic_units",
-      "artifacts", "manuscripts", "videos", "repositories", "schema_migrations",
+      "artifacts", "manuscripts", "videos", "repositories", "schema_migrations", "audit_events",
     ]) {
       expect(names).toContain(t);
     }

@@ -1,24 +1,26 @@
-// Tool: Claude Code (claude-sonnet-5-5), autonomous developer agent
-// Prompt Summary: "Implement artifact endpoints (manuscripts, videos, repositories) with git-host mock enrichment"
+// Tool: Claude Code (claude-opus-5-5), autonomous developer agent
+// Stack: Node.js 22 + TypeScript + Express 5 + PostgreSQL 16 (pg), Vitest + Supertest
+// Prompt Summary: "PA3 peer measured run: PA2 API tests now authenticate with minted RS256 tokens and expect generic errors; PA2 original: artifact endpoints with git-host mock enrichment"
 // AI Contribution: 100% AI generated / 0% human refactored
-// Human Modifications: Read every test line by line, no changes; notes in .ai_logs/conceptual_journal.md
-// Verification: Read through the tests and ran them, all pass
+// Human Modifications: none yet (PA2 version: read every test line by line, no changes)
+// Human Verification Trail: <pending: reviewer, date, what was checked>
+// Verification: this file (npm test)
 // Confidence: Medium
 
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import request from "supertest";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
 import { runMigrations } from "../src/migrate.js";
 import { seed } from "../src/seed.js";
 import { createTestSchema } from "./helpers.js";
+import { type Api, IDS, agentFor } from "./tokens.js";
 
 let pool: pg.Pool;
 let drop: () => Promise<void>;
-let api: ReturnType<typeof request>;
+let api: Api; // authenticated as u-cur-01 (faculty_instructor), who becomes a member of every project it creates
 let uploadRoot: string;
 let projectId: string;
 let otherProjectId: string;
@@ -32,7 +34,7 @@ beforeAll(async () => {
   await runMigrations(pool);
   await seed(pool);
   await pool.query("DELETE FROM projects");
-  api = request(createApp(() => pool));
+  api = await agentFor(createApp(() => pool), IDS.faculty);
   uploadRoot = await mkdtemp(path.join(os.tmpdir(), "pp-art-uploads-"));
   process.env.FILE_STORAGE_DIR = uploadRoot;
 
@@ -166,7 +168,7 @@ describe("POST /projects/:id/artifacts/:type", () => {
     expect((await post("videos", video, "not-a-uuid")).status).toBe(404);
     const res = await post("podcasts", video);
     expect(res.status).toBe(404);
-    expect(res.body.error.code).toBe("unknown_artifact_type");
+    expect(res.body.error.code).toBe("not_found");
   });
 });
 
@@ -230,7 +232,7 @@ describe("GET /projects/:id/artifacts/:type/:artifact_id", () => {
       const res = await api.get(url);
       expect(res.status, url).toBe(404);
     }
-    expect((await api.get(`${base()}/videos/${MISSING}`)).body.error.code).toBe("artifact_not_found");
+    expect((await api.get(`${base()}/videos/${MISSING}`)).body.error.code).toBe("not_found");
   });
 });
 

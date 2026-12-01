@@ -1,8 +1,10 @@
-// Tool: Claude Code (claude-sonnet-5-5), autonomous developer agent
-// Prompt Summary: "Implement manuscript file upload, download, delete and zip download"
+// Tool: Claude Code (claude-opus-5-5), autonomous developer agent
+// Stack: Node.js 22 + TypeScript + Express 5 + PostgreSQL 16 (pg), Vitest + Supertest
+// Prompt Summary: "PA3 peer measured run: PA2 API tests now authenticate with minted RS256 tokens and expect generic errors; PA2 original: manuscript file upload, download, delete and zip download"
 // AI Contribution: 100% AI generated / 0% human refactored
-// Human Modifications: Read every test line by line, no changes; notes in .ai_logs/conceptual_journal.md
-// Verification: Read through the tests and ran them, all pass
+// Human Modifications: none yet (PA2 version: read every test line by line, no changes)
+// Human Verification Trail: <pending: reviewer, date, what was checked>
+// Verification: this file (npm test)
 // Confidence: Medium
 
 import { createHash } from "node:crypto";
@@ -10,17 +12,17 @@ import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { unzipSync } from "fflate";
-import request from "supertest";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
 import { runMigrations } from "../src/migrate.js";
 import { seed } from "../src/seed.js";
 import { createTestSchema } from "./helpers.js";
+import { type Api, IDS, agentFor } from "./tokens.js";
 
 let pool: pg.Pool;
 let drop: () => Promise<void>;
-let api: ReturnType<typeof request>;
+let api: Api; // authenticated as u-cur-01 (faculty_instructor), who becomes a member of every project it creates
 let storage: string;
 let projectId: string;
 let otherProjectId: string;
@@ -66,7 +68,7 @@ beforeAll(async () => {
   await runMigrations(pool);
   await seed(pool);
   await pool.query("DELETE FROM projects");
-  api = request(createApp(() => pool));
+  api = await agentFor(createApp(() => pool), IDS.faculty);
   storage = await mkdtemp(path.join(os.tmpdir(), "pp-files-"));
   process.env.FILE_STORAGE_DIR = storage;
 
@@ -119,6 +121,10 @@ describe("upload, download, zip and delete (main flow)", () => {
     for (const rel of onDisk) {
       expect(rel.startsWith(`${projectId}${path.sep}`)).toBe(true);
       expect(rel).not.toContain("paper");
+      // PA3: only ciphertext is stored; the plaintext bytes never appear on disk
+      const stored = await readFile(path.join(storage, rel));
+      expect(stored.includes(Buffer.from("%PDF-1.4 sample"))).toBe(false);
+      expect(stored.subarray(0, 4).toString()).toBe("PPE1");
     }
   });
 
@@ -191,15 +197,15 @@ describe("upload validation and errors", () => {
 
     const none = await api.post(url(`/${id}/file`)).send({ hello: "world" });
     expect(none.status).toBe(400);
-    expect(none.body.error.code).toBe("file_required");
+    expect(none.body.error.code).toBe("validation_error");
 
     const wrongField = await upload(id, "data", "x.pdf", projectId, "document");
     expect(wrongField.status).toBe(400);
-    expect(wrongField.body.error.code).toBe("invalid_upload");
+    expect(wrongField.body.error.code).toBe("validation_error");
 
     const empty = await upload(id, "", "empty.pdf");
     expect(empty.status).toBe(400);
-    expect(empty.body.error.code).toBe("empty_file");
+    expect(empty.body.error.code).toBe("validation_error");
 
     // nothing was saved: the record has no file and no stray files or folders are left
     expect((await api.get(url(`/${id}`))).body.has_file).toBe(false);
@@ -212,7 +218,7 @@ describe("upload validation and errors", () => {
     try {
       const res = await upload(id, Buffer.alloc(500, 1), "big.pdf");
       expect(res.status).toBe(413);
-      expect(res.body.error.code).toBe("file_too_large");
+      expect(res.body).toEqual({ error: { code: "payload_too_large", message: "Payload too large" } });
     } finally {
       delete process.env.MAX_UPLOAD_BYTES;
     }
@@ -243,21 +249,21 @@ describe("upload validation and errors", () => {
     expect((await download("/download", MISSING)).status).toBe(404);
   });
 
-  it("returns 404 file_not_found when downloading a manuscript without a file", async () => {
+  it("returns 404 when downloading a manuscript without a file", async () => {
     const id = await newManuscript("No file yet");
     const res = await download(`/${id}/file`);
     expect(res.status).toBe(404);
-    expect(JSON.parse(res.body.toString()).error.code).toBe("file_not_found");
+    expect(JSON.parse(res.body.toString()).error.code).toBe("not_found");
   });
 
-  it("returns 404 file_missing when the stored file vanished from disk", async () => {
+  it("returns 404 when the stored file vanished from disk", async () => {
     const id = await newManuscript("Vanished");
     await upload(id, "some bytes", "v.pdf");
     const dir = path.join(storage, projectId, id);
     for (const f of await readdir(dir)) await rm(path.join(dir, f));
     const res = await download(`/${id}/file`);
     expect(res.status).toBe(404);
-    expect(JSON.parse(res.body.toString()).error.code).toBe("file_missing");
+    expect(JSON.parse(res.body.toString()).error.code).toBe("not_found");
     await api.delete(url(`/${id}/file`)); // cleaning up the record still works
     expect((await api.get(url(`/${id}`))).body.has_file).toBe(false);
   });
@@ -313,10 +319,10 @@ describe("file names, replacing files and the zip edge cases", () => {
     expect(Buffer.from(zip["same (2).pdf"]).toString()).toBe("content B");
   });
 
-  it("returns 404 no_manuscript_files for a project without any uploaded file", async () => {
+  it("returns 404 for a project without any uploaded file", async () => {
     const res = await download("/download", otherProjectId);
     expect(res.status).toBe(404);
-    expect(JSON.parse(res.body.toString()).error.code).toBe("no_manuscript_files");
+    expect(JSON.parse(res.body.toString()).error.code).toBe("not_found");
     await newManuscript("Metadata only", otherProjectId);
     expect((await download("/download", otherProjectId)).status).toBe(404);
   });

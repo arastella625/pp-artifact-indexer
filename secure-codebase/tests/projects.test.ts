@@ -1,24 +1,26 @@
-// Tool: Claude Code (claude-sonnet-5-5), autonomous developer agent
-// Prompt Summary: "Implement project CRUD and search endpoints (POST/GET/PUT/DELETE /api/v1/projects)"
+// Tool: Claude Code (claude-opus-5-5), autonomous developer agent
+// Stack: Node.js 22 + TypeScript + Express 5 + PostgreSQL 16 (pg), Vitest + Supertest
+// Prompt Summary: "PA3 peer measured run: PA2 API tests now authenticate with minted RS256 tokens and expect generic errors; PA2 original: project CRUD and search endpoints"
 // AI Contribution: 100% AI generated / 0% human refactored
-// Human Modifications: Read every test line by line, no changes; notes in .ai_logs/conceptual_journal.md
-// Verification: Read through the tests and ran them, all pass
+// Human Modifications: none yet (PA2 version: read every test line by line, no changes)
+// Human Verification Trail: <pending: reviewer, date, what was checked>
+// Verification: this file (npm test)
 // Confidence: Medium
 
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import request from "supertest";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
 import { runMigrations } from "../src/migrate.js";
 import { seed } from "../src/seed.js";
 import { createTestSchema } from "./helpers.js";
+import { type Api, IDS, agentFor } from "./tokens.js";
 
 let pool: pg.Pool;
 let drop: () => Promise<void>;
-let api: ReturnType<typeof request>;
+let api: Api; // authenticated as u-cur-01 (faculty_instructor), who becomes a member of every project it creates
 let uploadRoot: string;
 
 const KNOWN_MISSING_ID = "00000000-0000-4000-8000-000000000000";
@@ -29,7 +31,7 @@ beforeAll(async () => {
   await runMigrations(pool);
   await seed(pool); // loads the academic units (and the seed project, removed next)
   await pool.query("DELETE FROM projects");
-  api = request(createApp(() => pool));
+  api = await agentFor(createApp(() => pool), IDS.faculty);
   uploadRoot = await mkdtemp(path.join(os.tmpdir(), "pp-uploads-"));
   process.env.FILE_STORAGE_DIR = uploadRoot;
 });
@@ -91,12 +93,13 @@ describe("POST /api/v1/projects", () => {
     });
     expect(res.body.id).toMatch(/^[0-9a-f-]{36}$/);
     expect(res.body.created_at).toBeTruthy();
-    expect(res.body.members.map((m: any) => m.name).sort()).toEqual(["Ken", "Mia"]);
+    // the creator (token sub u-cur-01, "Dr. Ada Rivera" in mock-data) is added as a member automatically
+    expect(res.body.members.map((m: any) => m.name).sort()).toEqual(["Dr. Ada Rivera", "Ken", "Mia"]);
     expect(res.body.academic_units.map((u: any) => u.id).sort()).toEqual(["c-cs763-f26", "lab-sail", "prog-mscis"]);
     expect(res.body.academic_units.find((u: any) => u.id === "lab-sail").unit_type).toBe("lab");
   });
 
-  it("rejects bad input with 400 and field details", async () => {
+  it("rejects bad input with a generic 400 (no field details)", async () => {
     const cases: Record<string, unknown>[] = [
       { ...valid, title: "  " },
       { ...valid, members: [] },
@@ -104,12 +107,12 @@ describe("POST /api/v1/projects", () => {
       { ...valid, members: [{ name: "A", email: "not-an-email", role: "student" }] },
       { ...valid, members: [{ name: "A", email: "a@x.edu", role: "janitor" }] },
       { ...valid, members: [member("Dup"), member("Dup")] },
+      { ...valid, owner: "someone-else" }, // unknown fields are rejected (strict schema)
     ];
     for (const body of cases) {
       const res = await api.post("/api/v1/projects").send(body);
       expect(res.status).toBe(400);
-      expect(res.body.error.code).toBe("validation_error");
-      expect(res.body.error.details.length).toBeGreaterThan(0);
+      expect(res.body).toEqual({ error: { code: "validation_error", message: "Request validation failed" } });
     }
   });
 
@@ -117,15 +120,14 @@ describe("POST /api/v1/projects", () => {
     const before = (await pool.query("SELECT count(*)::int n FROM projects")).rows[0].n;
     const res = await api.post("/api/v1/projects").send({ ...valid, title: "Ghost", unit_ids: ["lab-sail", "lab-nope"] });
     expect(res.status).toBe(400);
-    expect(res.body.error.code).toBe("unknown_academic_unit");
-    expect(res.body.error.details.unknown_unit_ids).toEqual(["lab-nope"]);
+    expect(res.body).toEqual({ error: { code: "validation_error", message: "Request validation failed" } }); // no unit id echoed
     expect((await pool.query("SELECT count(*)::int n FROM projects")).rows[0].n).toBe(before);
   });
 
   it("rejects malformed JSON with 400", async () => {
     const res = await api.post("/api/v1/projects").set("Content-Type", "application/json").send("{oops");
     expect(res.status).toBe(400);
-    expect(res.body.error.code).toBe("invalid_json");
+    expect(res.body.error.code).toBe("validation_error");
   });
 });
 
@@ -139,7 +141,7 @@ describe("GET /api/v1/projects/:id", () => {
     const res = await api.get(`/api/v1/projects/${p.id}`);
     expect(res.status).toBe(200);
     expect(res.body.title).toBe("Read me");
-    expect(res.body.members).toHaveLength(2);
+    expect(res.body.members).toHaveLength(3); // Mia, Ken + the creator
     expect(res.body.academic_units).toHaveLength(3);
     expect(res.body.artifact_counts).toEqual({ manuscripts: 2, videos: 1, repositories: 0 });
   });
@@ -148,7 +150,7 @@ describe("GET /api/v1/projects/:id", () => {
     for (const id of [KNOWN_MISSING_ID, "not-a-uuid"]) {
       const res = await api.get(`/api/v1/projects/${id}`);
       expect(res.status).toBe(404);
-      expect(res.body.error.code).toBe("project_not_found");
+      expect(res.body.error.code).toBe("not_found");
     }
   });
 });
@@ -166,7 +168,11 @@ describe("PUT /api/v1/projects/:id", () => {
     expect(res.body.title).toBe("After");
     expect(res.body.description).toBe("new text");
     expect(res.body.revision_version).toBe(2);
-    expect(res.body.members).toEqual([expect.objectContaining({ name: "Sara", role: "advisor" })]);
+    // full replacement of the listed members; the caller (a member) keeps their own membership
+    expect(res.body.members).toHaveLength(2);
+    expect(res.body.members).toEqual(
+      expect.arrayContaining([expect.objectContaining({ name: "Sara", role: "advisor" }), expect.objectContaining({ name: "Dr. Ada Rivera" })]),
+    );
     expect(res.body.academic_units.map((u: any) => u.id)).toEqual(["lab-hci"]);
     expect(new Date(res.body.updated_at).getTime()).toBeGreaterThanOrEqual(new Date(p.updated_at).getTime());
     expect(res.body.created_at).toBe(p.created_at);
@@ -187,7 +193,7 @@ describe("PUT /api/v1/projects/:id", () => {
     const after = (await api.get(`/api/v1/projects/${p.id}`)).body;
     expect(after.title).toBe("Stable");
     expect(after.revision_version).toBe(1);
-    expect(after.members).toHaveLength(2);
+    expect(after.members).toHaveLength(3);
     expect(after.academic_units).toHaveLength(3);
   });
 });
