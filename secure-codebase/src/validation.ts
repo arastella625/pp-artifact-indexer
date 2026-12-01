@@ -1,12 +1,14 @@
-// Tool: Claude Code (claude-sonnet-5-5), autonomous developer agent
-// Prompt Summary: "Implement project CRUD and search endpoints (POST/GET/PUT/DELETE /api/v1/projects)"
+// Tool: Claude Code (claude-opus-5-5), autonomous developer agent
+// Stack: Node.js 22 + TypeScript + Express 5 + PostgreSQL 16 (pg), Vitest + Supertest
+// Prompt Summary: "PA3 peer measured run: strict input validation (reject unknown fields) with generic 400s; PA2 original: project/artifact schemas"
 // AI Contribution: 100% AI generated / 0% human refactored
-// Human Modifications: Reviewed line by line, no code changes (kept naive on purpose); notes in .ai_logs/conceptual_journal.md
-// Verification: Read through it and ran tests/projects.test.ts, all pass
+// Human Modifications: none yet (PA2 version: reviewed line by line, no code changes)
+// Human Verification Trail: <pending: reviewer, date, what was checked>
+// Verification: tests/projects.test.ts, tests/artifacts.test.ts, tests/security.test.ts ("input validation")
 // Confidence: Medium
 
 import { z } from "zod";
-import { AppError } from "./errors.js";
+import { invalidRequest } from "./errors.js";
 
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const MEMBER_ROLES = ["student", "faculty", "advisor", "teaching_assistant"] as const;
@@ -14,14 +16,16 @@ export const ARTIFACT_TYPES = ["manuscripts", "videos", "repositories"] as const
 export type ArtifactType = (typeof ARTIFACT_TYPES)[number];
 
 // Step 1: body for POST and PUT. We lower-case emails so the unique (project, email) rule is not case-sensitive.
-const memberSchema = z.object({
+// Every schema is strict: unknown fields are a 400, so identity can never be smuggled in the body
+// (there is no owner/actorId/requesterId field; the caller comes only from the verified token).
+const memberSchema = z.strictObject({
   name: z.string().trim().min(1).max(200),
   email: z.string().trim().toLowerCase().max(254).regex(/^[^\s@]+@[^\s@]+\.[^\s@]+$/, "must be a valid email"),
   role: z.enum(MEMBER_ROLES),
 });
 
 export const projectBodySchema = z
-  .object({
+  .strictObject({
     title: z.string().trim().min(1).max(300),
     description: z.string().max(10000).default(""),
     members: z.array(memberSchema).min(1).max(100),
@@ -37,17 +41,16 @@ export const projectBodySchema = z
   });
 export type ProjectInput = z.infer<typeof projectBodySchema>;
 
-// Step 2: turns a zod failure into our 400 error with a list of field problems.
+// Step 2: turns a zod failure into our generic 400. The field-level problems go to the server log only.
 export function parseOrThrow<T>(schema: z.ZodType<T>, data: unknown): T {
   const result = schema.safeParse(data);
   if (!result.success) {
-    const details = result.error.issues.map((i) => ({ field: i.path.join("."), message: i.message }));
-    throw new AppError(400, "validation_error", "Request validation failed", details);
+    throw invalidRequest(result.error.issues.map((i) => ({ field: i.path.join("."), problem: i.code })));
   }
   return result.data;
 }
 
-// Step 3: search query parameters, validated by hand so the error messages are clear.
+// Step 3: search query parameters, validated by hand (any problem is the same generic 400).
 export interface SearchParams {
   keyword?: string;
   createdFrom?: { value: string };
@@ -76,18 +79,14 @@ function parseDate(name: string, raw: string): { value: string; dateOnly: boolea
   } else if (DATE_TIME.test(raw) && !Number.isNaN(new Date(raw).getTime())) {
     return { value: raw, dateOnly: false };
   }
-  throw new AppError(400, "validation_error", `${name} must be YYYY-MM-DD or an ISO timestamp with a time zone`, [
-    { field: name, message: "invalid date" },
-  ]);
+  throw invalidRequest({ field: name, message: "invalid date" });
 }
 
 function parseIntParam(name: string, raw: string | undefined, def: number, min: number, max: number): number {
   if (raw === undefined) return def;
   const n = Number(raw);
   if (!/^\d+$/.test(raw) || n < min || n > max) {
-    throw new AppError(400, "validation_error", `${name} must be an integer between ${min} and ${max}`, [
-      { field: name, message: "out of range" },
-    ]);
+    throw invalidRequest({ field: name, message: "out of range" });
   }
   return n;
 }
@@ -97,9 +96,7 @@ export function parseSearchQuery(query: Record<string, unknown>): SearchParams {
   const q: Record<string, string> = {};
   for (const [key, value] of Object.entries(query)) {
     if (typeof value !== "string") {
-      throw new AppError(400, "validation_error", `Query parameter ${key} must be given once, as a plain value`, [
-        { field: key, message: "invalid value" },
-      ]);
+      throw invalidRequest({ field: key, message: "invalid value" });
     }
     q[key] = value.trim();
   }
@@ -115,9 +112,7 @@ export function parseSearchQuery(query: Record<string, unknown>): SearchParams {
 
   params.keyword = emptyToUndef(q.keyword);
   if (params.keyword && params.keyword.length > 200) {
-    throw new AppError(400, "validation_error", "keyword is too long (max 200 characters)", [
-      { field: "keyword", message: "too long" },
-    ]);
+    throw invalidRequest({ field: "keyword", message: "too long" });
   }
 
   const from = emptyToUndef(q.created_from);
@@ -128,9 +123,7 @@ export function parseSearchQuery(query: Record<string, unknown>): SearchParams {
     const lo = new Date(params.createdFrom.value).getTime();
     const hi = new Date(params.createdTo.value).getTime();
     if (lo > hi) {
-      throw new AppError(400, "validation_error", "created_from must not be after created_to", [
-        { field: "created_from", message: "after created_to" },
-      ]);
+      throw invalidRequest({ field: "created_from", message: "after created_to" });
     }
   }
 
@@ -140,9 +133,7 @@ export function parseSearchQuery(query: Record<string, unknown>): SearchParams {
   const program = emptyToUndef(q.program_id);
   const dept = emptyToUndef(q.dept_id);
   if (program && dept && program !== dept) {
-    throw new AppError(400, "validation_error", "program_id and dept_id are aliases and must match if both are given", [
-      { field: "dept_id", message: "conflicts with program_id" },
-    ]);
+    throw invalidRequest({ field: "dept_id", message: "conflicts with program_id" });
   }
   params.programId = program ?? dept;
 
@@ -152,9 +143,7 @@ export function parseSearchQuery(query: Record<string, unknown>): SearchParams {
     const list = [...new Set(types.split(",").map((t) => t.trim()))];
     const bad = list.filter((t) => !(ARTIFACT_TYPES as readonly string[]).includes(t));
     if (bad.length) {
-      throw new AppError(400, "validation_error", `has_artifact_type must be one of ${ARTIFACT_TYPES.join(", ")}`, [
-        { field: "has_artifact_type", message: `invalid value(s): ${bad.join(", ")}` },
-      ]);
+      throw invalidRequest({ field: "has_artifact_type", message: "invalid value" });
     }
     params.hasArtifactTypes = list as ArtifactType[];
   }
@@ -164,9 +153,7 @@ export function parseSearchQuery(query: Record<string, unknown>): SearchParams {
   if (sort) {
     const [field, dir = "asc"] = sort.split(":");
     if ((field !== "created_at" && field !== "title") || (dir !== "asc" && dir !== "desc")) {
-      throw new AppError(400, "validation_error", "sort must be created_at or title, optionally followed by :asc or :desc", [
-        { field: "sort", message: "invalid sort" },
-      ]);
+      throw invalidRequest({ field: "sort", message: "invalid sort" });
     }
     params.sortField = field;
     params.sortDir = dir;
@@ -195,7 +182,7 @@ const httpUrl = z
 const optional = <T extends z.ZodType>(schema: T) => schema.nullish().transform((v) => v ?? null);
 const stringList = z.array(z.string().trim().min(1).max(200)).max(100).default([]);
 
-export const manuscriptSchema = z.object({
+export const manuscriptSchema = z.strictObject({
   title: z.string().trim().min(1).max(500),
   abstract: z.string().max(20000).default(""),
   authors: stringList,
@@ -204,14 +191,14 @@ export const manuscriptSchema = z.object({
   publisher: optional(z.string().trim().min(1).max(300)), // only for published manuscripts
 });
 
-export const videoSchema = z.object({
+export const videoSchema = z.strictObject({
   video_url: httpUrl,
   thumbnail_url: optional(httpUrl),
   duration_seconds: optional(z.number().int().min(0)),
   description: z.string().max(10000).default(""),
 });
 
-export const repositorySchema = z.object({
+export const repositorySchema = z.strictObject({
   repo_url: httpUrl,
   target_branch: optional(z.string().trim().min(1).max(200)),
   primary_tech_stack: optional(z.string().trim().min(1).max(200)),
