@@ -1,11 +1,12 @@
-// Tool: Claude Code (claude-sonnet-5-5), autonomous developer agent
-// Prompt Summary: "Implement manuscript file upload, download, delete and zip download"
+// Tool: Claude Code (claude-opus-5-5), autonomous developer agent
+// Stack: Node.js 22 + TypeScript + Express 5 + PostgreSQL 16 (pg), Vitest + Supertest
+// Prompt Summary: "PA3 peer measured run: zip built from per-file decrypted buffers; PA2 original: manuscript zip download"
 // AI Contribution: 100% AI generated / 0% human refactored
-// Human Modifications: Reviewed line by line, no code changes (kept naive on purpose); notes in .ai_logs/conceptual_journal.md
-// Verification: Read through it and ran tests/manuscript-files.test.ts, all pass
+// Human Modifications: none yet (PA2 version: reviewed line by line, no code changes)
+// Human Verification Trail: <pending: reviewer, date, what was checked>
+// Verification: tests/manuscript-files.test.ts, tests/security.test.ts
 // Confidence: Medium
 
-import { createReadStream } from "node:fs";
 import { once } from "node:events";
 import path from "node:path";
 import type { Writable } from "node:stream";
@@ -33,9 +34,10 @@ export function uniqueNames(names: string[]): string[] {
   });
 }
 
-// Step 3: streams a zip to the response one file at a time, so memory use stays small.
+// Step 3: streams a zip to the response one file at a time. Each entry's bytes come from a loader that
+// decrypts and verifies ONE file (so only one plaintext file is in memory at a time).
 // Files are stored without compression (manuscripts such as PDFs are already compressed).
-export async function streamZip(out: Writable, entries: { name: string; file: string }[]): Promise<void> {
+export async function streamZip(out: Writable, entries: { name: string; load: () => Promise<Buffer> }[]): Promise<void> {
   await new Promise<void>((resolve, reject) => {
     const zip = new Zip((err, chunk, final) => {
       if (err) return reject(err);
@@ -48,14 +50,12 @@ export async function streamZip(out: Writable, entries: { name: string; file: st
 
     (async () => {
       for (const entry of entries) {
+        const data = await entry.load();
         const item = new ZipPassThrough(entry.name);
         zip.add(item);
-        for await (const chunk of createReadStream(entry.file)) {
-          item.push(chunk as Buffer, false);
-          // Step 3a: if the client reads slowly, wait for the socket to drain before reading more.
-          if (out.writableNeedDrain) await once(out, "drain");
-        }
-        item.push(new Uint8Array(0), true);
+        item.push(data, true);
+        // Step 3a: if the client reads slowly, wait for the socket to drain before decrypting the next file.
+        if (out.writableNeedDrain) await once(out, "drain");
       }
       zip.end();
     })().catch(reject);
