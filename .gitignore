@@ -6,3 +6,8 @@ reports/
 *.log
 .scannerwork/
 .claude/settings.local.json
+
+# PA3 harness secrets (never commit)
+secure-codebase/.env
+**/keys/private.pem
+**/keys/*.key
