@@ -1,0 +1,32 @@
+# Tool: Claude Code (claude-opus-5-5), autonomous developer agent
+# Stack: Node.js 22 + TypeScript + Express 5 + PostgreSQL 16 (pg), Vitest + Supertest
+# Prompt Summary: "PA3 peer measured run: Semgrep scope (generated/vendored output and the untracked harness test key)"
+# AI Contribution: 100% AI generated / 0% human refactored
+# Human Modifications: none yet
+# Human Verification Trail: <pending: reviewer, date, what was checked>
+# Verification: semgrep scan (see .ai_logs/agent_task_log.md)
+# Confidence: Medium
+#
+# A .semgrepignore REPLACES Semgrep's built-in default ignore list, so that list is reproduced here unchanged
+# (scan scope stays identical to the baseline scan), plus our own generated folders.
+node_modules/
+build/
+dist/
+vendor/
+.env/
+.venv/
+.tox/
+*.min.js
+.npm/
+.yarn/
+test/
+tests/
+*_test.go
+.semgrep
+.semgrep_logs/
+coverage/
+reports/
+uploads/
+# Test-harness signing key PROVIDED by the course harness for minting test tokens. It is git-ignored,
+# docker-ignored, never committed and never in the image; only the public keys/jwks.json is used by the app.
+keys/private.pem
